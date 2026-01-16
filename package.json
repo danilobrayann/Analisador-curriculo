@@ -10,11 +10,17 @@
   },
   "dependencies": {
     "@google/genai": "^1.37.0",
+    "react": "^19.2.3",
     "react-dom": "^19.2.3",
     "recharts": "^3.6.0",
-    "react": "^19.2.3",
     "mammoth": "1.6.0",
-    "pdfjs-dist": "4.0.379"
+    "pdfjs-dist": "4.0.379",
+    "jspdf": "2.5.1",
+    "html2canvas": "1.4.1",
+    "@mui/material": "6.4.3",
+    "@mui/icons-material": "6.4.3",
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.0"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

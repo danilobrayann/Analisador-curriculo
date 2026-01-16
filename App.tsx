@@ -1,21 +1,95 @@
 
-import React, { useState } from 'react';
-import { AppState, ResumeAnalysis } from './types';
+import React, { useState, useMemo, useEffect } from 'react';
+import { 
+  ThemeProvider, 
+  createTheme, 
+  CssBaseline, 
+  Container, 
+  Box, 
+  Typography, 
+  Paper, 
+  TextField, 
+  Button, 
+  AppBar, 
+  Toolbar, 
+  CircularProgress,
+  Alert,
+  Fade,
+  Stack,
+  useMediaQuery,
+  Tab,
+  Tabs,
+  List,
+  ListItem,
+  ListItemText,
+  ListItemSecondaryAction,
+  IconButton,
+  Divider
+} from '@mui/material';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
+import AnalyticsIcon from '@mui/icons-material/Analytics';
+import AutoFixHighIcon from '@mui/icons-material/AutoFixHigh';
+import InfoIcon from '@mui/icons-material/Info';
+import HistoryIcon from '@mui/icons-material/History';
+import DeleteIcon from '@mui/icons-material/Delete';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import { AppState, ResumeAnalysis, AppView, SavedAnalysis } from './types';
 import { analyzeResume } from './services/geminiService';
 import AnalysisDashboard from './components/AnalysisDashboard';
+import AboutPage from './components/AboutPage';
 import * as mammoth from 'mammoth';
 import * as pdfjsLib from 'pdfjs-dist';
 
-// Configure PDF.js worker
+// Configuração do Worker do PDF.js
 pdfjsLib.GlobalWorkerOptions.workerSrc = `https://esm.sh/pdfjs-dist@4.0.379/build/pdf.worker.mjs`;
 
 const App: React.FC = () => {
+  const isSmallScreen = useMediaQuery('(max-width:600px)');
+  
+  const theme = useMemo(() => createTheme({
+    palette: {
+      mode: 'light',
+      primary: { main: '#4f46e5' },
+      secondary: { main: '#10b981' },
+      background: { default: '#f8fafc', paper: '#ffffff' },
+    },
+    typography: {
+      fontFamily: '"Inter", "Roboto", "Helvetica", "Arial", sans-serif',
+      h3: { fontWeight: 900 },
+      h4: { fontWeight: 800, letterSpacing: '-0.5px' },
+      button: { textTransform: 'none', fontWeight: 600 },
+    },
+    shape: { borderRadius: 12 },
+    components: {
+      MuiButton: {
+        styleOverrides: {
+          root: { borderRadius: 10, padding: '10px 24px' },
+          containedPrimary: { boxShadow: '0 4px 14px 0 rgba(79, 70, 229, 0.39)' },
+        }
+      },
+      MuiPaper: {
+        styleOverrides: {
+          root: { boxShadow: '0px 2px 8px rgba(0,0,0,0.05)' }
+        }
+      }
+    }
+  }), []);
+
+  const [currentView, setCurrentView] = useState<AppView>('analyzer');
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
   const [resumeText, setResumeText] = useState('');
   const [jobDescription, setJobDescription] = useState('');
   const [analysis, setAnalysis] = useState<ResumeAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isExtracting, setIsExtracting] = useState(false);
+  const [savedAnalyses, setSavedAnalyses] = useState<SavedAnalysis[]>([]);
+
+  useEffect(() => {
+    const saved = localStorage.getItem('resume_analyses');
+    if (saved) {
+      setSavedAnalyses(JSON.parse(saved));
+    }
+  }, [currentView]);
 
   const handleAnalyze = async () => {
     if (!resumeText.trim()) {
@@ -32,7 +106,7 @@ const App: React.FC = () => {
       setAppState(AppState.RESULT);
     } catch (err: any) {
       console.error(err);
-      setError('Ocorreu um erro ao processar sua análise. Verifique se a sua API Key é válida e tente novamente.');
+      setError('Ocorreu um erro ao processar sua análise. Verifique sua conexão e tente novamente.');
       setAppState(AppState.ERROR);
     }
   };
@@ -41,14 +115,12 @@ const App: React.FC = () => {
     const arrayBuffer = await file.arrayBuffer();
     const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
     let fullText = '';
-    
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
       const content = await page.getTextContent();
       const strings = content.items.map((item: any) => item.str);
       fullText += strings.join(' ') + '\n';
     }
-    
     return fullText;
   };
 
@@ -61,201 +133,218 @@ const App: React.FC = () => {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     setIsExtracting(true);
     setError(null);
-
     try {
       const fileName = file.name.toLowerCase();
       let extractedText = '';
-
       if (fileName.endsWith('.pdf')) {
         extractedText = await extractTextFromPDF(file);
       } else if (fileName.endsWith('.docx')) {
         extractedText = await extractTextFromDocx(file);
       } else if (fileName.endsWith('.txt')) {
-        const reader = new FileReader();
-        extractedText = await new Promise((resolve) => {
-          reader.onload = (event) => resolve(event.target?.result as string);
-          reader.readAsText(file);
-        });
+        extractedText = await file.text();
       } else {
-        throw new Error('Formato de arquivo não suportado. Use PDF, DOCX ou TXT.');
+        throw new Error('Formato não suportado. Use PDF, DOCX ou TXT.');
       }
-
-      if (!extractedText.trim()) {
-        throw new Error('Não foi possível extrair texto deste arquivo. Ele pode estar vazio ou ser uma imagem.');
-      }
-
+      if (!extractedText.trim()) throw new Error('Documento vazio ou sem texto legível.');
       setResumeText(extractedText);
     } catch (err: any) {
-      console.error(err);
-      setError(err.message || 'Erro ao ler o arquivo.');
+      setError(err.message || 'Erro ao ler arquivo.');
     } finally {
       setIsExtracting(false);
-      // Reset input value so same file can be uploaded again if needed
       e.target.value = '';
     }
   };
 
-  const handleReset = () => {
-    setAppState(AppState.IDLE);
-    setAnalysis(null);
-    setError(null);
+  const deleteSaved = (id: string) => {
+    const updated = savedAnalyses.filter(a => a.id !== id);
+    localStorage.setItem('resume_analyses', JSON.stringify(updated));
+    setSavedAnalyses(updated);
+  };
+
+  const loadSaved = (item: SavedAnalysis) => {
+    setAnalysis(item.analysis);
+    setAppState(AppState.RESULT);
+    setCurrentView('analyzer');
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col">
-      {/* Header */}
-      <header className="bg-white border-b border-gray-200 sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold">R</div>
-            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-indigo-600 to-violet-600">
-              Resume Analyzer Pro
-            </h1>
-          </div>
-          <nav className="hidden md:flex gap-6">
-            <a href="#" className="text-sm font-medium text-gray-600 hover:text-indigo-600">Como funciona</a>
-            <a href="#" className="text-sm font-medium text-gray-600 hover:text-indigo-600">Dicas ATS</a>
-          </nav>
-        </div>
-      </header>
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
+        <AppBar position="sticky" elevation={0} sx={{ borderBottom: '1px solid', borderColor: 'divider', bgcolor: 'background.paper', color: 'text.primary' }}>
+          <Toolbar sx={{ justifyContent: 'space-between' }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', cursor: 'pointer' }} onClick={() => setCurrentView('analyzer')}>
+              <AnalyticsIcon sx={{ mr: 2, color: 'primary.main' }} />
+              <Typography variant="h6" component="div" sx={{ fontWeight: 700 }}>
+                Resume Analyzer <Box component="span" sx={{ color: 'primary.main' }}>Pro</Box>
+              </Typography>
+            </Box>
+            
+            <Tabs 
+              value={currentView} 
+              onChange={(_, val) => setCurrentView(val)}
+              textColor="primary"
+              indicatorColor="primary"
+              sx={{ display: { xs: 'none', md: 'block' } }}
+            >
+              <Tab value="analyzer" label="Analisador" icon={<AnalyticsIcon fontSize="small" />} iconPosition="start" />
+              <Tab value="history" label="Histórico" icon={<HistoryIcon fontSize="small" />} iconPosition="start" />
+              <Tab value="about" label="Como Funciona" icon={<InfoIcon fontSize="small" />} iconPosition="start" />
+            </Tabs>
 
-      <main className="flex-1 max-w-6xl mx-auto w-full px-4 py-8">
-        {appState === AppState.IDLE || appState === AppState.ERROR || (appState === AppState.LOADING && !analysis) ? (
-          <div className="max-w-3xl mx-auto space-y-12">
-            {/* Hero Section */}
-            <section className="text-center space-y-4">
-              <h2 className="text-4xl font-extrabold text-gray-900 tracking-tight sm:text-5xl">
-                Otimize seu currículo com <span className="text-indigo-600">IA Avançada</span>
-              </h2>
-              <p className="text-lg text-gray-600 max-w-2xl mx-auto">
-                Envie seu currículo em PDF, Word ou Texto. Nossa Inteligência Artificial analisará cada detalhe para você se destacar.
-              </p>
-            </section>
+            <Box sx={{ display: { xs: 'block', md: 'none' } }}>
+              <IconButton onClick={() => setCurrentView('history')} color={currentView === 'history' ? 'primary' : 'inherit'}>
+                <HistoryIcon />
+              </IconButton>
+              <IconButton onClick={() => setCurrentView('analyzer')} color={currentView === 'analyzer' ? 'primary' : 'inherit'}>
+                <AnalyticsIcon />
+              </IconButton>
+              <IconButton onClick={() => setCurrentView('about')} color={currentView === 'about' ? 'primary' : 'inherit'}>
+                <InfoIcon />
+              </IconButton>
+            </Box>
+          </Toolbar>
+        </AppBar>
 
-            {/* Inputs Section */}
-            <section className="bg-white rounded-2xl shadow-xl shadow-indigo-100/50 border border-indigo-50 p-6 md:p-8 space-y-6">
-              {error && (
-                <div className="bg-red-50 border-l-4 border-red-400 p-4 rounded-md">
-                  <div className="flex">
-                    <div className="flex-shrink-0">
-                      <svg className="h-5 w-5 text-red-400" viewBox="0 0 20 20" fill="currentColor">
-                        <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                      </svg>
-                    </div>
-                    <div className="ml-3">
-                      <p className="text-sm text-red-700">{error}</p>
-                    </div>
-                  </div>
-                </div>
-              )}
+        <Box sx={{ flexGrow: 1 }}>
+          {currentView === 'about' ? (
+            <Fade in>
+              <Box>
+                <AboutPage onStart={() => setCurrentView('analyzer')} />
+              </Box>
+            </Fade>
+          ) : currentView === 'history' ? (
+            <Container maxWidth="md" sx={{ py: 6 }}>
+               <Typography variant="h4" gutterBottom sx={{ textAlign: 'center', mb: 4 }}>Meu Histórico</Typography>
+               {savedAnalyses.length === 0 ? (
+                 <Paper sx={{ p: 6, textAlign: 'center', borderRadius: 4 }}>
+                    <HistoryIcon sx={{ fontSize: 60, color: 'text.disabled', mb: 2 }} />
+                    <Typography variant="h6" color="textSecondary">Nenhuma análise salva ainda.</Typography>
+                    <Button sx={{ mt: 2 }} variant="outlined" onClick={() => setCurrentView('analyzer')}>Começar uma nova</Button>
+                 </Paper>
+               ) : (
+                 <Paper sx={{ borderRadius: 4, overflow: 'hidden' }}>
+                    <List disablePadding>
+                      {savedAnalyses.map((item, idx) => (
+                        <React.Fragment key={item.id}>
+                          <ListItem sx={{ py: 2 }}>
+                            <ListItemText 
+                              primary={item.label} 
+                              secondary={`${item.date} • Score: ${item.analysis.score}/100`}
+                              primaryTypographyProps={{ fontWeight: 700 }}
+                            />
+                            <ListItemSecondaryAction>
+                              <IconButton edge="end" color="primary" onClick={() => loadSaved(item)} sx={{ mr: 1 }}>
+                                <VisibilityIcon />
+                              </IconButton>
+                              <IconButton edge="end" color="error" onClick={() => deleteSaved(item.id)}>
+                                <DeleteIcon />
+                              </IconButton>
+                            </ListItemSecondaryAction>
+                          </ListItem>
+                          {idx < savedAnalyses.length - 1 && <Divider />}
+                        </React.Fragment>
+                      ))}
+                    </List>
+                 </Paper>
+               )}
+            </Container>
+          ) : (
+            <Container maxWidth="lg" sx={{ py: 6 }}>
+              {appState === AppState.RESULT && analysis ? (
+                <Fade in>
+                  <Box>
+                    <AnalysisDashboard analysis={analysis} onReset={() => setAppState(AppState.IDLE)} />
+                  </Box>
+                </Fade>
+              ) : (
+                <Box sx={{ maxWidth: 800, mx: 'auto' }}>
+                  <Box sx={{ textAlign: 'center', mb: 6 }}>
+                    <Typography variant="h4" gutterBottom color="textPrimary">
+                      Analise seu currículo com <Box component="span" sx={{ color: 'primary.main' }}>IA de Elite</Box>
+                    </Typography>
+                    <Typography variant="body1" color="textSecondary" sx={{ maxWidth: 600, mx: 'auto' }}>
+                      Obtenha feedback instantâneo e otimize seu perfil para vencer os filtros ATS das empresas.
+                    </Typography>
+                  </Box>
 
-              <div className="grid grid-cols-1 gap-6">
-                <div>
-                  <div className="flex justify-between items-end mb-2">
-                    <label className="block text-sm font-bold text-gray-700">Currículo</label>
-                    {isExtracting && (
-                      <span className="text-xs text-indigo-600 animate-pulse font-medium">Extraindo texto do documento...</span>
-                    )}
-                  </div>
-                  <div className="relative group">
-                    <textarea 
-                      className="w-full h-48 p-4 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all outline-none text-sm text-gray-600"
-                      placeholder="Cole aqui o conteúdo do seu currículo ou carregue um arquivo (PDF, Word, TXT)..."
-                      value={resumeText}
-                      onChange={(e) => setResumeText(e.target.value)}
-                    ></textarea>
-                    <div className="absolute bottom-4 right-4 flex gap-2">
-                       <label className="cursor-pointer bg-white px-3 py-2 border border-gray-200 rounded-lg text-xs font-semibold text-gray-600 hover:bg-gray-50 transition shadow-sm flex items-center gap-2">
-                         <svg className="w-4 h-4 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16v1a2 2 0 002 2h12a2 2 0 002-2v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                         </svg>
-                         Carregar Currículo (PDF, Word, TXT)
-                         <input 
-                            type="file" 
-                            className="hidden" 
-                            accept=".pdf,.docx,.txt" 
-                            onChange={handleFileUpload} 
+                  <Paper sx={{ p: { xs: 2, sm: 4 }, borderRadius: 4 }}>
+                    <Stack spacing={4}>
+                      {error && <Alert severity="error">{error}</Alert>}
+                      
+                      <Box>
+                        <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+                          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Texto do seu Currículo</Typography>
+                          {isExtracting && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}><CircularProgress size={14} /><Typography variant="caption" color="primary">Lendo arquivo...</Typography></Box>}
+                        </Box>
+                        <TextField
+                          fullWidth
+                          multiline
+                          rows={8}
+                          variant="outlined"
+                          placeholder="Cole aqui ou carregue um arquivo..."
+                          value={resumeText}
+                          onChange={(e) => setResumeText(e.target.value)}
+                          sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'background.default' } }}
+                        />
+                        <Box sx={{ mt: 1.5, display: 'flex', justifyContent: 'flex-end' }}>
+                          <Button
+                            component="label"
+                            variant="outlined"
+                            startIcon={<CloudUploadIcon />}
                             disabled={isExtracting}
-                         />
-                       </label>
-                    </div>
-                  </div>
-                </div>
+                            size="small"
+                          >
+                            Carregar PDF / Word
+                            <input type="file" hidden accept=".pdf,.docx,.txt" onChange={handleFileUpload} />
+                          </Button>
+                        </Box>
+                      </Box>
 
-                <div>
-                  <label className="block text-sm font-bold text-gray-700 mb-2">Descrição da Vaga (Opcional)</label>
-                  <textarea 
-                    className="w-full h-32 p-4 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all outline-none text-sm text-gray-600"
-                    placeholder="Cole aqui a descrição da vaga para uma análise personalizada..."
-                    value={jobDescription}
-                    onChange={(e) => setJobDescription(e.target.value)}
-                  ></textarea>
-                </div>
-              </div>
+                      <Box>
+                        <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1.5 }}>Descrição da Vaga (Opcional)</Typography>
+                        <TextField
+                          fullWidth
+                          multiline
+                          rows={3}
+                          variant="outlined"
+                          placeholder="Cole a descrição da vaga para uma análise personalizada e match técnico..."
+                          value={jobDescription}
+                          onChange={(e) => setJobDescription(e.target.value)}
+                          sx={{ '& .MuiOutlinedInput-root': { bgcolor: 'background.default' } }}
+                        />
+                      </Box>
 
-              <button 
-                onClick={handleAnalyze}
-                disabled={appState === AppState.LOADING || isExtracting}
-                className={`w-full py-4 rounded-xl font-bold text-white transition-all transform hover:scale-[1.01] active:scale-95 flex items-center justify-center gap-3 ${
-                  appState === AppState.LOADING || isExtracting
-                  ? 'bg-indigo-400 cursor-not-allowed' 
-                  : 'bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-200'
-                }`}
-              >
-                {appState === AppState.LOADING ? (
-                  <>
-                    <svg className="animate-spin h-5 w-5 text-white" viewBox="0 0 24 24">
-                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"></circle>
-                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                    </svg>
-                    Analisando com IA...
-                  </>
-                ) : (
-                  <>
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
-                    </svg>
-                    Gerar Análise Completa
-                  </>
-                )}
-              </button>
-            </section>
+                      <Button
+                        fullWidth
+                        variant="contained"
+                        size="large"
+                        startIcon={appState === AppState.LOADING ? <CircularProgress size={20} color="inherit" /> : <AutoFixHighIcon />}
+                        disabled={appState === AppState.LOADING || isExtracting}
+                        onClick={handleAnalyze}
+                        sx={{ py: 2 }}
+                      >
+                        {appState === AppState.LOADING ? 'Analisando perfil...' : 'Gerar Diagnóstico Completo'}
+                      </Button>
+                    </Stack>
+                  </Paper>
+                </Box>
+              )}
+            </Container>
+          )}
+        </Box>
 
-            {/* Features Section */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-              {[
-                { title: 'Score ATS', desc: 'Descubra se o seu currículo é legível por sistemas de triagem automáticos.', icon: '📊' },
-                { title: 'Feedback de IA', desc: 'Receba insights profundos sobre suas competências e experiências.', icon: '🧠' },
-                { title: 'Melhoria de Escrita', desc: 'Dicas específicas para melhorar o vocabulário e o impacto visual.', icon: '✍️' }
-              ].map((f, i) => (
-                <div key={i} className="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm text-center">
-                  <div className="text-3xl mb-3">{f.icon}</div>
-                  <h4 className="font-bold text-gray-800 mb-2">{f.title}</h4>
-                  <p className="text-sm text-gray-500 leading-relaxed">{f.desc}</p>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          analysis && <AnalysisDashboard analysis={analysis} onReset={handleReset} />
-        )}
-      </main>
-
-      {/* Footer */}
-      <footer className="bg-white border-t border-gray-200 py-8 mt-12">
-        <div className="max-w-6xl mx-auto px-4 text-center text-gray-500 text-sm">
-          <p>© 2024 AI Resume Analyzer Pro. Alimentado pelo Google Gemini.</p>
-          <div className="mt-4 flex justify-center gap-6">
-            <a href="#" className="hover:text-indigo-600 transition">Termos de Uso</a>
-            <a href="#" className="hover:text-indigo-600 transition">Privacidade</a>
-            <a href="#" className="hover:text-indigo-600 transition">Contato</a>
-          </div>
-        </div>
-      </footer>
-    </div>
+        <Box component="footer" sx={{ py: 4, bgcolor: 'background.paper', borderTop: '1px solid', borderColor: 'divider', mt: 'auto' }}>
+          <Container maxWidth="lg">
+            <Typography variant="body2" color="textSecondary" align="center">
+              © 2024 AI Resume Analyzer Pro | Desenvolvido com Google Gemini
+            </Typography>
+          </Container>
+        </Box>
+      </Box>
+    </ThemeProvider>
   );
 };
 
